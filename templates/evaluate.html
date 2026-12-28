@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Label &amp; Evaluate Stance Detection</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; --blue: #2563eb; --green: #16a34a; --red: #dc2626; --slate: #475569; --amber: #d97706; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .container { max-width: 900px; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.45rem; margin: 0 0 0.25rem; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.15rem; margin-bottom: 1rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    input[type="text"], select { padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.95rem; background: #fff; }
+    input[type="text"] { flex: 1; min-width: 220px; }
+    button { padding: 0.55rem 0.95rem; border: none; border-radius: 8px; font-size: 0.92rem; cursor: pointer; color: #fff; background: var(--blue); }
+    button:hover { opacity: 0.92; }
+    button.sup { background: var(--green); }
+    button.opp { background: var(--red); }
+    button.unc { background: var(--amber); }
+    button.sec { background: var(--slate); }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+    .comment-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin: 0.75rem 0; font-size: 1.02rem; white-space: pre-wrap; }
+    .banner { padding: 0.65rem 0.9rem; border-radius: 8px; margin-bottom: 0.9rem; font-size: 0.9rem; display: none; }
+    .banner.err { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    .banner.info { display: block; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #e2e8f0; color: #334155; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.88rem; }
+    th, td { border: 1px solid var(--border); padding: 0.45rem 0.6rem; text-align: left; }
+    th { background: #f1f5f9; }
+    .wrong-item { border-bottom: 1px solid var(--border); padding: 0.5rem 0; font-size: 0.88rem; }
+    .wrong-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Labelling &amp; Evaluation</h1>
+    <p class="subtitle">Manual stance labelling (no model predictions shown) &bull; <a href="/">Back to Dashboard</a></p>
+
+    <div class="card">
+      <div class="row">
+        <input id="claimInput" type="text" placeholder="Enter target claim (e.g. EVMs are trustworthy.)" />
+        <select id="topicSelect">
+          <option value="">All stored topics</option>
+        </select>
+        <button onclick="syncAndLoad()">Load Comments</button>
+      </div>
+      <div id="progressText" class="muted" style="margin-top:0.5rem;"></div>
+    </div>
+
+    <div id="statusBanner" class="banner"></div>
+
+    <div id="labelCard" class="card" style="display:none;">
+      <div class="row" style="justify-content:space-between;">
+        <span class="muted">Video: <strong id="videoTitle">--</strong></span>
+        <span id="splitBadge" class="badge">--</span>
+      </div>
+      <div class="muted" style="margin-top:0.25rem;">Claim: <strong id="activeClaim"></strong></div>
+      <div id="commentText" class="comment-box"></div>
+      <div class="row">
+        <button class="sup" onclick="submitLabel('SUPPORTS')">Supports</button>
+        <button class="opp" onclick="submitLabel('OPPOSES')">Opposes</button>
+        <button class="unc" onclick="submitLabel('UNCLEAR')">Unclear</button>
+        <button class="sec" onclick="submitLabel('SKIP')">Skip</button>
+        <button class="sec" onclick="undoLabel()">Undo</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h3 style="margin:0;">Evaluation Report (Held-out Test Split Only)</h3>
+        <button onclick="runReport()">Run Evaluation</button>
+      </div>
+      <div id="reportBox" class="muted" style="margin-top:0.65rem;">
+        Label comments in both tuning and test splits, then click <strong>Run Evaluation</strong>.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentItem = null;
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str == null ? '' : String(str);
+      return div.innerHTML;
+    }
+
+    function showBanner(msg, type) {
+      const el = document.getElementById('statusBanner');
+      el.className = 'banner ' + type;
+      el.textContent = msg;
+    }
+
+    function clearBanner() {
+      const el = document.getElementById('statusBanner');
+      el.className = 'banner';
+      el.textContent = '';
+    }
+
+    function getClaim() {
+      return document.getElementById('claimInput').value.trim();
+    }
+
+    function getTopic() {
+      return document.getElementById('topicSelect').value;
+    }
+
+    function updateTopicOptions(topics) {
+      if (!Array.isArray(topics)) return;
+      const sel = document.getElementById('topicSelect');
+      const prev = sel.value;
+      sel.innerHTML = '<option value="">All stored topics</option>';
+      topics.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.topic;
+        opt.textContent = `${t.topic} (${t.count})`;
+        sel.appendChild(opt);
+      });
+      sel.value = prev;
+    }
+
+    function renderProgress(p) {
+      if (!p) return;
+      document.getElementById('progressText').textContent =
+        `Tuning: ${p.tuning_labelled}/${p.tuning_total} labelled | Test: ${p.test_labelled}/${p.test_total} labelled | Skipped: ${p.skipped}`;
+    }
+
+    function renderItem(item, claim) {
+      currentItem = item;
+      const card = document.getElementById('labelCard');
+      if (!item) {
+        card.style.display = 'none';
+        showBanner('No more unlabelled comments for this claim/topic.', 'info');
+        return;
+      }
+      clearBanner();
+      card.style.display = 'block';
+      document.getElementById('videoTitle').textContent = item.video_title || '(no title stored)';
+      document.getElementById('splitBadge').textContent = `split: ${item.split}`;
+      document.getElementById('activeClaim').textContent = claim;
+      document.getElementById('commentText').textContent = item.text || '';
+    }
+
+    async function syncAndLoad() {
+      const claim = getClaim();
+      if (!claim) return showBanner('Please enter a target claim first.', 'err');
+      showBanner('Syncing stored comments with fixed by-video split...', 'info');
+      try {
+        const sRes = await fetch('/api/evaluate/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: getTopic() })
+        });
+        const sData = await sRes.json();
+        if (!sRes.ok) return showBanner(sData.error || 'Sync failed.', 'err');
+        updateTopicOptions(sData.topics);
+        await loadNext();
+      } catch (e) {
+        showBanner('Network error while syncing comments.', 'err');
+      }
+    }
+
+    async function loadNext() {
+      const claim = getClaim();
+      if (!claim) return showBanner('Please enter a target claim first.', 'err');
+      const params = new URLSearchParams({ claim });
+      if (getTopic()) params.set('topic', getTopic());
+      const res = await fetch('/api/evaluate/next?' + params.toString());
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || 'Failed to load next comment.', 'err');
+      renderProgress(data.progress);
+      renderItem(data.item, claim);
+    }
+
+    async function submitLabel(label) {
+      if (!currentItem) return;
+      const claim = getClaim();
+      const res = await fetch('/api/evaluate/label', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comment_id: currentItem.comment_id,
+          claim,
+          label,
+          topic: getTopic()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || 'Failed to save label.', 'err');
+      renderProgress(data.progress);
+      await loadNext();
+    }
+
+    async function undoLabel() {
+      const claim = getClaim();
+      if (!claim) return showBanner('Please enter a target claim first.', 'err');
+      const res = await fetch('/api/evaluate/undo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ claim, topic: getTopic() })
+      });
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || 'Undo failed.', 'err');
+      renderProgress(data.progress);
+      if (data.item) renderItem(data.item, claim);
+      else showBanner('Nothing to undo for this claim.', 'info');
+    }
+
+    async function runReport() {
+      const claim = getClaim();
+      if (!claim) return showBanner('Please enter a target claim first.', 'err');
+      const box = document.getElementById('reportBox');
+      box.textContent = 'Running threshold tuning (tuning split only) and test evaluation...';
+      try {
+        const res = await fetch('/api/evaluate/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ claim })
+        });
+        const data = await res.json();
+        if (!res.ok) return showBanner(data.error || 'Report failed.', 'err');
+        renderReport(data);
+      } catch (e) {
+        box.textContent = 'Network error while running evaluation.';
+      }
+    }
+
+    function renderReport(data) {
+      const t = data.tuning || {};
+      const r = data.test || {};
+      const box = document.getElementById('reportBox');
+      let html = `<div><strong>Validation status:</strong> ${escapeHtml(data.validation_status)}</div>`;
+      html += `<div class="muted" style="margin-top:0.25rem;">Tuning size: ${t.tuning_size || 0} | Chosen threshold: <strong>${t.best_threshold}</strong> (${escapeHtml(t.note || '')})</div>`;
+      html += `<div style="margin-top:0.5rem;"><strong>Test size:</strong> ${r.test_size || 0} — <strong>${escapeHtml(r.message || r.status)}</strong></div>`;
+
+      if (r.test_size > 0) {
+        html += `<div style="margin-top:0.5rem;">Accuracy: <strong>${(r.accuracy * 100).toFixed(1)}%</strong> | Macro F1: <strong>${r.macro_f1}</strong> | Unclear share: <strong>${(r.unclear_share * 100).toFixed(1)}%</strong> (${r.unclear_count})</div>`;
+
+        if (r.confusion_matrix) {
+          const labels = r.confusion_labels || ['SUPPORTS', 'OPPOSES', 'UNCLEAR'];
+          html += '<h4 style="margin:0.75rem 0 0.25rem;">Confusion Matrix (rows=true, cols=predicted)</h4><table><tr><th></th>';
+          labels.forEach(l => { html += `<th>${escapeHtml(l)}</th>`; });
+          html += '</tr>';
+          r.confusion_matrix.forEach((row, i) => {
+            html += `<tr><th>${escapeHtml(labels[i])}</th>`;
+            row.forEach(v => { html += `<td>${v}</td>`; });
+            html += '</tr>';
+          });
+          html += '</table>';
+        }
+
+        const langs = Object.entries(r.by_language || {});
+        if (langs.length) {
+          html += '<h4 style="margin:0.75rem 0 0.25rem;">Results by Language</h4><table><tr><th>Language</th><th>Count</th><th>Accuracy</th><th>Macro F1</th><th>Unclear</th></tr>';
+          langs.forEach(([lang, s]) => {
+            html += `<tr><td>${escapeHtml(lang)}</td><td>${s.count}</td><td>${(s.accuracy * 100).toFixed(1)}%</td><td>${s.macro_f1}</td><td>${s.unclear_count}</td></tr>`;
+          });
+          html += '</table>';
+        }
+
+        const wrongs = r.wrong_predictions || [];
+        html += `<h4 style="margin:0.75rem 0 0.25rem;">Wrong Predictions (${wrongs.length})</h4>`;
+        if (wrongs.length) {
+          html += wrongs.map(w =>
+            `<div class="wrong-item"><strong>true=${escapeHtml(w.true_label)}</strong> | pred=${escapeHtml(w.predicted_label)} (${w.confidence}) | ${escapeHtml(w.language)}<br>${escapeHtml(w.text)}</div>`
+          ).join('');
+        } else {
+          html += '<div class="muted">None.</div>';
+        }
+      }
+      box.innerHTML = html;
+    }
+
+    // Load available topics on open.
+    fetch('/api/evaluate/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
+      .then(r => r.json())
+      .then(d => updateTopicOptions(d.topics))
+      .catch(() => {});
+  </script>
+</body>
+</html>

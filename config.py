@@ -1,0 +1,9 @@
+"""Centralized thresholds and intervals for tracking and decision panel."""
+
+REFRESH_INTERVAL_SECONDS = 15 * 60       # 15 minutes
+VIDEO_SEARCH_INTERVAL_SECONDS = 3 * 3600 # 3 hours
+
+CONFIDENCE_THRESHOLD = 0.60
+MIN_USABLE_COMMENTS = 30
+VERDICT_FAVOURABLE_THRESHOLD = 20.0
+VERDICT_UNFAVOURABLE_THRESHOLD = -20.0

@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Public vs Media Sentiment Gap (India)</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; --blue: #2563eb; --red: #dc2626; --green: #16a34a; --amber: #d97706; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .container { max-width: 1020px; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    input[type="text"] { flex: 1; min-width: 200px; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; font-size: 1rem; }
+    select { padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+    button { padding: 0.6rem 1rem; background: var(--blue); color: #fff; border: none; border-radius: 8px; font-size: 0.95rem; cursor: pointer; }
+    button:hover { opacity: 0.92; }
+    button.secondary { background: #475569; }
+    .banner { padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.92rem; display: none; }
+    .banner.loading { display: block; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+    .banner.error { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    .banner.warn { display: block; background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+    .gap-score { font-size: 2.5rem; font-weight: 800; margin: 0.25rem 0; }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+    .bar-wrap { margin: 0.5rem 0; }
+    .bar-label { display: flex; justify-content: space-between; font-size: 0.88rem; margin-bottom: 0.2rem; }
+    .bar-track { height: 14px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.3s; }
+    .tag { display: inline-block; background: #f1f5f9; border: 1px solid var(--border); padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.82rem; margin: 0.15rem; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+    .badge.positive { background: #dcfce7; color: #166534; }
+    .badge.negative { background: #fee2e2; color: #991b1b; }
+    .badge.neutral { background: #e2e8f0; color: #334155; }
+    .badge.flag { background: #fef3c7; color: #92400e; }
+    .comment-item { border-bottom: 1px solid var(--border); padding: 0.65rem 0; }
+    .comment-item:last-child { border-bottom: none; }
+    .timeline-item { border-left: 3px solid var(--border); padding-left: 0.75rem; margin-bottom: 0.75rem; }
+    .timeline-item.flagged { border-left-color: var(--amber); }
+    @media (max-width: 640px) { .gap-score { font-size: 2rem; } button { width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Public vs Media Sentiment Gap</h1>
+    <p class="subtitle">Trending topics in India: YouTube comments (Public) vs Google News headlines (Media) • <a href="/evaluate">Label &amp; Evaluate (/evaluate)</a></p>
+
+    <div class="card">
+      <div class="row">
+        <input id="topicInput" type="text" placeholder="Enter a topic in India (e.g. EVM, Budget, Cricket)..." />
+        <input id="claimInput" type="text" placeholder="Full claim (e.g. AI will replace most software developers.)" />
+        <select id="daysFilter">
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+        <button id="analyzeBtn" onclick="searchTopic()">Analyze Topic</button>
+        <button class="secondary" onclick="exportCsv()">Export CSV</button>
+      </div>
+      <div class="row" style="margin-top:0.75rem;">
+        <button onclick="startTracking()">Start 15m Tracking</button>
+        <button class="secondary" onclick="stopTracking()">Stop Tracking</button>
+        <span id="lastUpdated" class="muted">Not tracking</span>
+      </div>
+      <div class="row" style="margin-top:0.75rem;">
+        <input id="csvFile" type="file" accept=".csv" />
+        <button class="secondary" onclick="uploadCsv()">Upload CSV</button>
+        <span class="muted">Required: platform, id, text, created_at, url</span>
+      </div>
+    </div>
+
+    <div id="statusBanner" class="banner"></div>
+    <div id="warnBanner" class="banner"></div>
+
+    <div id="decisionPanel" class="card" style="display:none;">
+      <div class="muted">Decision Panel</div>
+      <div id="verdictTitle" class="gap-score" style="font-size:1.75rem;">--</div>
+      <div id="verdictStatement" style="margin:0.35rem 0;font-weight:500;"></div>
+      <div id="verdictMeta" class="muted"></div>
+      <div id="verdictThemes" class="grid" style="margin-top:0.75rem;"></div>
+      <div id="verdictExamples" style="margin-top:0.5rem;"></div>
+      <div id="verdictDisclaimer" class="muted" style="margin-top:0.5rem;font-style:italic;"></div>
+    </div>
+
+    <div id="dashboard" style="display:none;">
+      <div class="grid">
+        <div id="gapCard" class="card">
+          <div class="muted">Public vs Media Gap Score</div>
+          <div id="gapScore" class="gap-score">--</div>
+          <div id="gapExplain" class="muted"></div>
+          <div id="filterStats" class="muted" style="margin-top:0.5rem;"></div>
+        </div>
+        <div id="netBarsCard" class="card">
+          <div class="muted">YouTube vs News Net Sentiment (-100 to +100)</div>
+          <div class="bar-wrap">
+            <div class="bar-label"><span>YouTube (Public)</span><span id="ytNetLabel">--</span></div>
+            <div class="bar-track"><div id="ytBar" class="bar-fill" style="width:0%;background:var(--red);"></div></div>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-label"><span>Google News (Media)</span><span id="newsNetLabel">--</span></div>
+            <div class="bar-track"><div id="newsBar" class="bar-fill" style="width:0%;background:var(--blue);"></div></div>
+          </div>
+          <div id="avgConf" class="muted" style="margin-top:0.5rem;"></div>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>YouTube Keywords</h3>
+          <div id="ytKeywords"></div>
+        </div>
+        <div class="card">
+          <h3>Google News Keywords</h3>
+          <div id="newsKeywords"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Daily Timeline (25+ pt shift flagged, min 20 items/day)</h3>
+        <div id="timelineBox" class="muted">No timeline data.</div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.5rem;">
+          <h3 style="margin:0;">Sample Comments &amp; Headlines</h3>
+          <div class="row">
+            <select id="platformFilter" onchange="renderSamples()">
+              <option value="all">All Sources</option>
+              <option value="youtube">YouTube</option>
+              <option value="google_news">Google News</option>
+            </select>
+            <select id="sentimentFilter" onchange="renderSamples()">
+              <option value="all">All Sentiments</option>
+              <option value="positive">Positive</option>
+              <option value="neutral">Neutral</option>
+              <option value="negative">Negative</option>
+            </select>
+          </div>
+        </div>
+        <div id="samplesBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let lastData = null;
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str == null ? '' : String(str);
+      return div.innerHTML;
+    }
+
+    function showStatus(msg, type) {
+      const el = document.getElementById('statusBanner');
+      el.className = 'banner ' + type;
+      el.textContent = msg;
+    }
+
+    function clearStatus() {
+      const el = document.getElementById('statusBanner');
+      el.className = 'banner';
+      el.textContent = '';
+    }
+
+    let statusPollTimer = null;
+    const STAGE_LABELS = {
+      idle: 'Idle',
+      collecting: 'Stage 1/3: collecting YouTube comments & Google News headlines...',
+      filtering: 'Stage 2/3: filtering duplicates & spam...',
+      classifying: 'Stage 3/3: classifying sentiment, stance & themes...',
+      done: 'Done!',
+      error: 'Error'
+    };
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function stopStatusPolling() {
+      if (statusPollTimer) {
+        clearInterval(statusPollTimer);
+        statusPollTimer = null;
+      }
+      const btn = document.getElementById('analyzeBtn');
+      if (btn) btn.disabled = false;
+    }
+
+    async function pollAnalysisStatus() {
+      try {
+        const res = await fetchWithTimeout('/api/search/status', {}, 15000);
+        const st = await res.json();
+        if (st.stage === 'done' && st.result) {
+          stopStatusPolling();
+          showStatus('Done!', 'loading');
+          setTimeout(clearStatus, 1500);
+          renderDashboard(st.result);
+        } else if (st.stage === 'error') {
+          stopStatusPolling();
+          showStatus('Analysis failed: ' + (st.error || 'Unknown error'), 'error');
+        } else if (st.running) {
+          showStatus(STAGE_LABELS[st.stage] || ('Running: ' + st.stage), 'loading');
+        }
+      } catch (e) {
+        // Keep polling on transient timeout; report clearly.
+        showStatus('Status check timed out; retrying...', 'loading');
+      }
+    }
+
+    async function searchTopic() {
+      const topic = document.getElementById('topicInput').value.trim();
+      const claim = document.getElementById('claimInput').value.trim();
+      if (!topic) return showStatus('Please enter a topic.', 'error');
+      if (!claim) return showStatus('Please enter a target claim for stance detection.', 'error');
+      const btn = document.getElementById('analyzeBtn');
+      if (btn) btn.disabled = true;
+      showStatus(STAGE_LABELS.collecting, 'loading');
+      try {
+        const res = await fetchWithTimeout('/api/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topic,
+            claim,
+            days: Number(document.getElementById('daysFilter').value)
+          })
+        }, 20000);
+        const data = await res.json();
+        if (res.status === 409) {
+          showStatus(data.error || 'An analysis is already running.', 'error');
+          if (!statusPollTimer) statusPollTimer = setInterval(pollAnalysisStatus, 2000);
+          return;
+        }
+        if (!res.ok) {
+          stopStatusPolling();
+          return showStatus(data.error || 'Search failed.', 'error');
+        }
+        stopStatusPolling();
+        if (btn) btn.disabled = true;
+        statusPollTimer = setInterval(pollAnalysisStatus, 2000);
+        setTimeout(pollAnalysisStatus, 500);
+      } catch (e) {
+        stopStatusPolling();
+        const msg = e.name === 'AbortError'
+          ? 'Request timed out while starting analysis.'
+          : 'Network error while analyzing topic.';
+        showStatus(msg, 'error');
+      }
+    }
+
+    async function uploadCsv() {
+      const file = document.getElementById('csvFile').files[0];
+      if (!file) return showStatus('Please select a CSV file.', 'error');
+      showStatus('Uploading and analyzing CSV...', 'loading');
+      const formData = new FormData();
+      formData.append('file', file);
+      try {
+        const res = await fetch('/api/upload-csv', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) return showStatus(data.error || 'CSV upload failed.', 'error');
+        clearStatus();
+        renderDashboard(data);
+      } catch (e) {
+        showStatus('Network error while uploading CSV.', 'error');
+      }
+    }
+
+    function renderThemeColumn(title, themeBlock, badgeClass) {
+      let html = `<div><h4 style="margin:0.25rem 0;">${escapeHtml(title)}</h4>`;
+      if (!themeBlock || !themeBlock.themes || !themeBlock.themes.length) {
+        const msg = (themeBlock && themeBlock.message) || 'Too little data to extract reason groups.';
+        html += `<div class="muted">${escapeHtml(msg)}</div>`;
+        const fb = (themeBlock && themeBlock.fallback_examples) || [];
+        fb.forEach(q => {
+          html += `<div class="muted" style="margin-top:0.2rem;">"${escapeHtml(q)}"</div>`;
+        });
+        html += `</div>`;
+        return html;
+      }
+      themeBlock.themes.forEach(t => {
+        html += `<div class="comment-item"><span class="badge ${badgeClass}">${escapeHtml(t.theme)} (${t.comment_count})</span>`;
+        (t.quotes || []).forEach(q => {
+          html += `<div class="muted" style="margin-top:0.2rem;">"${escapeHtml(q)}"</div>`;
+        });
+        html += `</div>`;
+      });
+      html += `</div>`;
+      return html;
+    }
+
+    function renderDecisionPanel(dp) {
+      if (!dp) return;
+      document.getElementById('decisionPanel').style.display = 'block';
+      const statusBadge = dp.validation_status ? ` (${dp.validation_status})` : '';
+      document.getElementById('verdictTitle').textContent = (dp.verdict || '--') + statusBadge;
+      const themesEl = document.getElementById('verdictThemes');
+      if (dp.supports_count !== undefined) {
+        document.getElementById('verdictStatement').textContent = `Claim: "${dp.claim || ''}"`;
+        document.getElementById('verdictMeta').textContent =
+          `Supports: ${dp.supports_count} (${dp.supports_pct}%) | Opposes: ${dp.opposes_count} (${dp.opposes_pct}%) | Unclear: ${dp.unclear_count}`;
+        themesEl.innerHTML =
+          renderThemeColumn('Supports Themes', dp.supports_themes, 'positive') +
+          renderThemeColumn('Opposes Themes', dp.opposes_themes, 'negative');
+        const supHtml = (dp.supports_examples || []).map(c =>
+          `<div class="comment-item"><span class="badge positive">SUPPORTS (${c.confidence})</span> ${escapeHtml(c.text)}</div>`
+        ).join('');
+        const oppHtml = (dp.opposes_examples || []).map(c =>
+          `<div class="comment-item"><span class="badge negative">OPPOSES (${c.confidence})</span> ${escapeHtml(c.text)}</div>`
+        ).join('');
+        document.getElementById('verdictExamples').innerHTML = supHtml + oppHtml;
+      } else {
+        document.getElementById('verdictStatement').textContent = dp.decision_statement || '';
+        document.getElementById('verdictMeta').textContent =
+          `Usable YouTube sample: ${dp.usable_sample_size || 0} | Uncertain (<0.60): ${dp.uncertain_count || 0} | Gap with News: ${dp.gap_with_news}`;
+        document.getElementById('verdictExamples').innerHTML = (dp.example_comments || []).map(c =>
+          `<div class="comment-item"><span class="badge ${escapeHtml(c.sentiment)}">${escapeHtml(c.sentiment)}</span> ${escapeHtml(c.text)}</div>`
+        ).join('');
+        document.getElementById('verdictDisclaimer').textContent = dp.disclaimer || '';
+      }
+    }
+
+    let trackingTimer = null;
+    async function startTracking() {
+      const topic = document.getElementById('topicInput').value.trim();
+      if (!topic) return showStatus('Enter a topic to track.', 'error');
+      const res = await fetch('/api/tracking/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic })
+      });
+      if (res.ok) {
+        document.getElementById('lastUpdated').textContent = 'Tracking started...';
+        if (trackingTimer) clearInterval(trackingTimer);
+        trackingTimer = setInterval(pollTrackingStatus, 10000);
+        setTimeout(pollTrackingStatus, 2000);
+      }
+    }
+
+    async function stopTracking() {
+      await fetch('/api/tracking/stop', { method: 'POST' });
+      if (trackingTimer) clearInterval(trackingTimer);
+      document.getElementById('lastUpdated').textContent = 'Tracking stopped.';
+    }
+
+    async function pollTrackingStatus() {
+      const res = await fetch('/api/tracking/status');
+      const data = await res.json();
+      if (data.last_updated) {
+        document.getElementById('lastUpdated').textContent = 'Last updated: ' + data.last_updated;
+      }
+      if (data.decision_panel) renderDecisionPanel(data.decision_panel);
+    }
+
+    function renderDashboard(data) {
+      lastData = data;
+      document.getElementById('dashboard').style.display = 'block';
+      if (data.decision_panel) renderDecisionPanel(data.decision_panel);
+
+      const warnEl = document.getElementById('warnBanner');
+      if (data.warnings && data.warnings.length) {
+        warnEl.className = 'banner warn';
+        warnEl.textContent = 'Warnings: ' + data.warnings.join(' | ');
+      } else {
+        warnEl.className = 'banner';
+      }
+
+      const gap = data.sentiment_gap || {};
+      const dp = data.decision_panel || {};
+      const unreliable = dp.verdict === 'Not reliable' || dp.verdict === 'Not enough data' || dp.verdict === 'No side determined';
+      document.getElementById('gapCard').style.display = unreliable ? 'none' : 'block';
+      document.getElementById('netBarsCard').style.display = unreliable ? 'none' : 'block';
+      const score = gap.gap_score;
+      document.getElementById('gapScore').textContent = score === undefined ? '--' : score;
+
+      let explain = '';
+      if (score === 'not enough data') {
+        explain = 'Not enough data: both YouTube and Google News need at least 30 items.';
+      } else if (typeof score === 'number') {
+        if (Math.abs(score) < 5) explain = 'Public and media sentiment are closely aligned.';
+        else if (score > 0) explain = 'The public (YouTube) is more positive than media headlines.';
+        else explain = 'Media headlines are more positive than the public (YouTube).';
+      }
+      document.getElementById('gapExplain').textContent = explain;
+
+      const f = data.filtering || {};
+      document.getElementById('filterStats').textContent =
+        `Kept ${data.total_posts || 0} items | Removed ${f.spam_removed || 0} spam, ${f.duplicates_removed || 0} duplicates.`;
+
+      const ytNet = gap.youtube_net_sentiment;
+      const newsNet = gap.news_net_sentiment;
+      document.getElementById('ytNetLabel').textContent = (ytNet ?? '--') + ` (${gap.youtube_count || 0} items)`;
+      document.getElementById('newsNetLabel').textContent = (newsNet ?? '--') + ` (${gap.news_count || 0} items)`;
+      document.getElementById('ytBar').style.width = ytNet == null ? '0%' : Math.min(100, Math.max(0, (ytNet + 100) / 2)) + '%';
+      document.getElementById('newsBar').style.width = newsNet == null ? '0%' : Math.min(100, Math.max(0, (newsNet + 100) / 2)) + '%';
+
+      const conf = data.average_confidence || {};
+      document.getElementById('avgConf').textContent =
+        conf.average_confidence != null ? `Average Confidence: ${(conf.average_confidence * 100).toFixed(1)}%` : '';
+
+      const kw = data.keywords_by_source || {};
+      document.getElementById('ytKeywords').innerHTML = (kw.youtube || []).map(k => `<span class="tag">${escapeHtml(k.keyword)} (${k.count})</span>`).join('') || '<span class="muted">None</span>';
+      document.getElementById('newsKeywords').innerHTML = (kw.google_news || []).map(k => `<span class="tag">${escapeHtml(k.keyword)} (${k.count})</span>`).join('') || '<span class="muted">None</span>';
+
+      const tl = data.daily_timeline || [];
+      document.getElementById('timelineBox').innerHTML = tl.length ? tl.map(d => `
+        <div class="timeline-item ${d.flagged ? 'flagged' : ''}">
+          <strong>${escapeHtml(d.date)}</strong> — Net: ${d.net_sentiment} (${d.count} items)
+          ${d.flagged ? `<span class="badge flag">Shift ${d.shift > 0 ? '+' : ''}${d.shift} pts</span>` : ''}
+          ${d.headlines && d.headlines.length ? `<div class="muted" style="margin-top:0.25rem;">Headlines: ${d.headlines.slice(0, 3).map(h => escapeHtml(h)).join(' | ')}</div>` : ''}
+        </div>
+      `).join('') : '<span class="muted">No timeline data.</span>';
+
+      renderSamples();
+    }
+
+    function renderSamples() {
+      const box = document.getElementById('samplesBox');
+      if (!lastData || !lastData.sample_items) { box.innerHTML = ''; return; }
+      const pf = document.getElementById('platformFilter').value;
+      const sf = document.getElementById('sentimentFilter').value;
+      const items = lastData.sample_items.filter(i =>
+        (pf === 'all' || i.platform === pf) && (sf === 'all' || i.sentiment === sf)
+      );
+      box.innerHTML = items.length ? items.map(i => `
+        <div class="comment-item">
+          <span class="badge ${escapeHtml(i.sentiment)}">${escapeHtml(i.sentiment)}</span>
+          <span class="muted">${escapeHtml(i.platform)} • ${escapeHtml(i.created_at)}</span>
+          <div style="margin-top:0.25rem;">${escapeHtml(i.text)}</div>
+        </div>
+      `).join('') : '<div class="muted">No matching items.</div>';
+    }
+
+    function exportCsv() {
+      if (!lastData || !lastData.sample_items || !lastData.sample_items.length) {
+        return showStatus('Run an analysis first before exporting.', 'error');
+      }
+      const rows = [['platform', 'sentiment', 'created_at', 'url', 'text']];
+      lastData.sample_items.forEach(i => {
+        rows.push([i.platform, i.sentiment, i.created_at, i.url, i.text].map(v => '"' + String(v || '').replace(/"/g, '""') + '"'));
+      });
+      const blob = new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'sentiment_gap_export.csv';
+      a.click();
+    }
+  </script>
+</body>
+</html>
